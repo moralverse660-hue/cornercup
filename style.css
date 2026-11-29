@@ -865,3 +865,20 @@ button:disabled.place { opacity: .5; }
 .paybox .qrimg { max-width: 200px; }
 .split { padding: 14px; margin: 14px 0; min-width: 0; }
 .paybox, .split, .refcard, .cancelbox, .pcode { overflow: visible; height: auto; }
+
+/* v36 layout fixes */
+.kcols > * { padding: 12px; min-width: 0; }
+.kcols > * > h3 { margin: 0 0 8px; }
+.collectbox { margin-top: 10px; }
+.soldrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.soldrow .mact { flex: 0 0 auto; }
+.soldrow .mact .btn-line { min-width: 120px; }
+.stats + .t-btns { margin-top: 12px; }
+#staff-body > .fine, #staff-body > .snote { margin: 10px 2px; }
+#staff-body > .field { margin-top: 12px; }
+.crow { align-items: center; }
+#staff-gate .forgot { display: block; margin: 14px auto 6px; background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.stamp-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; max-width: 210px; }
+.stamp { width: 100%; height: auto; aspect-ratio: 1; }
+.stamp.on { background: radial-gradient(circle at 35% 30%, #e6b072, #8a4f1f); border-color: #c98a47; box-shadow: 0 0 12px rgba(240, 170, 90, 0.45); }
+.stamp.on::after { font-size: 14px; }

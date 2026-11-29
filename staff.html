@@ -6,7 +6,7 @@
 <title>Corner Cup Staff</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
 <script>try{var t=localStorage.getItem('cc-theme');document.documentElement.setAttribute('data-theme',t==='light'||(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}</script>
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 
@@ -907,6 +907,9 @@ window.FIREBASE_CONFIG = {
   };
   var NAME_KEYS = Object.keys(NAMES_HI).sort(function (a, b) { return b.length - a.length; });
   var HI = {
+    'You can download your receipt once the cafe starts preparing your order.': 'कैफ़े आपका ऑर्डर बनाना शुरू करे, उसके बाद आप रसीद डाउनलोड कर पाएँगे।',
+    '🔒 Payment opens soon': '🔒 पेमेंट जल्द खुलेगा',
+    'You can pay once the cafe starts preparing your order. If the cafe cannot take it, you never paid, so no refund is needed. You can also pay at the counter.': 'कैफ़े आपका ऑर्डर बनाना शुरू करे, तब आप पेमेंट कर सकते हैं। अगर कैफ़े ऑर्डर नहीं ले पाया तो आपने पेमेंट किया ही नहीं, इसलिए रिफंड की ज़रूरत नहीं। आप काउंटर पर भी पे कर सकते हैं।',
     'Open until 11 pm': 'रात 11 बजे तक खुला', 'Closed now. Opens at 8 am': 'अभी बंद है। सुबह 8 बजे खुलेगा',
     'Coffee, chai and bites. Order from your phone, then collect at the counter or have it brought to your table.': 'कॉफ़ी, चाय और स्नैक्स। फ़ोन से ऑर्डर करें, फिर काउंटर से ले लें या टेबल पर मँगवाएँ।',
     'Book a table': 'टेबल बुक करें', 'My orders': 'मेरे ऑर्डर', 'Dismiss': 'हटाएँ',
@@ -2436,6 +2439,11 @@ window.FIREBASE_CONFIG = {
         else if (staffTab === 'bookings') bookFilter = ft;
         else segFilter = ft;
         renderStaff(true);
+      } else if (a === 'gforgot') {
+        var fe = (($('g-email') || {}).value || '').trim(), gi = $('g-info');
+        var say = function (m) { if (gi) { gi.textContent = m; gi.hidden = false; } };
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fe)) { say('Write your email in the box above first, then tap Forgot password.'); return; }
+        try { firebase.auth().sendPasswordResetEmail(fe).then(function () { say('If this email has a login, a reset link was sent. Check inbox and spam.'); }, function () { say('Could not send the link. Check the email and your internet.'); }); } catch (e7) { say('Could not send the link.'); }
       } else if (a === 'collectopen') {
         collectOpen = id; renderStaff(true);
       } else if (a === 'collectback') {
@@ -2445,7 +2453,7 @@ window.FIREBASE_CONFIG = {
         if (!co || staffStage(co) !== 2) { collectOpen = ''; renderStaff(true); return; }
         if (needCode(co)) {
           if ((codeFails[id] || 0) >= 5) { collectErr[id] = 'Too many wrong codes. Ask the owner.'; renderStaff(true); return; }
-          var cv = (($('col-code') || {}).value || '').trim();
+          var cv = String(($('col-code') || {}).value || (colDraft.id === id ? colDraft.v : '')).trim();
           if (cv !== String(co.pcode)) {
             codeFails[id] = (codeFails[id] || 0) + 1;
             collectErr[id] = cv ? 'That code is not right.' : 'Ask the customer for the 3-digit code.';
@@ -2540,6 +2548,7 @@ window.FIREBASE_CONFIG = {
           if (!pw) { setMsg = 'Choose a reason, or write your own, so customers know why.'; renderStaff(true); return; }
         }
         var pwr = { paused: isPaused() ? '' : '1', pausedWhy: isPaused() ? '' : pw };
+        pauseDraft = { open: false, why: '', own: '' };
         if (!isOwner) { if (!allowStaff('staffPause')) return; pwr.pausedBy = myName(); pwr.pausedAt = Date.now(); audit('pause', isPaused() ? 'Opened online orders again' : 'Paused online orders: ' + pw); }
         menuWrite('settings', pwr).then(function () { setMsg = menuNote || (isPaused() ? 'Online orders are paused.' : 'Online orders are open.'); renderStaff(true); });
       } else if (a === 'cleanold') {
@@ -2858,7 +2867,7 @@ window.FIREBASE_CONFIG = {
   var seenOrders = {}, callSig = {}, menuNote = '', actx = null;
   var tableCount = Math.min(40, Math.max(1, +load('cc-tables', 10) || 10));
   var staffSubs = null, staffSlow = false, staffErr = '', staffBusy = false, staffTimer = null, staffDirty = false;
-  var staffMe = null, teamList = [], auditList = [], gateMsg = '', collectOpen = '', collectErr = {}, codeFails = {}, teamMsg = '', teamBusy = false, teamConfirm = '', auditSeenInit = false;
+  var colDraft = { id: '', v: '' }, teamDraft = { name: '', email: '', pw: '', phone: '' }, staffMe = null, teamList = [], auditList = [], gateMsg = '', collectOpen = '', collectErr = {}, codeFails = {}, teamMsg = '', teamBusy = false, teamConfirm = '', auditSeenInit = false;
   var staffTab = 'orders', ordersFilter = 'active', bookFilter = 'pending', segFilter = 'due';
   var staffAuth = 'checking', cfg = null, cfgAsked = false, tries = 0, blockedUntil = 0;
   var sentMap = load('cc-sent', {});
@@ -2889,6 +2898,7 @@ window.FIREBASE_CONFIG = {
   }
   function gateRender() {
     var g = $('staff-gate'), open = staffAuth === 'open';
+    var gm = sessGet('cc-gatemsg'); if (gm && gm !== 'na') { gateMsg = gm; sessSet('cc-gatemsg', null); }
     $('staff-body').hidden = !open;
     $('s-lock').hidden = !open;
     $('s-pass').hidden = true;
@@ -2915,13 +2925,13 @@ window.FIREBASE_CONFIG = {
         fields = gateField('g-cur', 'Current password', 'current-password') + gateField('g-pw', 'New password', 'new-password') + gateField('g-pw2', 'Repeat new password', 'new-password'); btn = 'Save password';
       } else {
         title = ROLE === 'owner' ? 'Owner login' : 'Staff login'; intro = ROLE === 'owner' ? 'Sign in with the owner email and password.' : 'Sign in with your staff email and password.';
-        fields = '<div class="field"><label class="fl ico ic-mail" for="g-email">Email</label><div class="inp"><span class="inp-ic ic-mail-i" aria-hidden="true"></span><input id="g-email" type="email" autocomplete="username" placeholder="Enter your staff email"></div></div>' + gateField('g-pw', 'Password', 'current-password'); btn = 'Sign in';
+        fields = '<div class="field"><label class="fl ico ic-mail" for="g-email">Email</label><div class="inp"><span class="inp-ic ic-mail-i" aria-hidden="true"></span><input id="g-email" type="email" autocomplete="username" placeholder="' + (ROLE === 'owner' ? 'Enter your owner email' : 'Enter your staff email') + '"></div></div>' + gateField('g-pw', 'Password', 'current-password'); btn = 'Sign in';
       }
       h = '<div class="gate-hero"><span class="logo-ring" aria-hidden="true"></span><h2 class="gate-title">' + title + '</h2><p class="fine">' + intro + '</p></div>' +
         (gateMsg ? '<p class="snote" role="alert">' + esc(gateMsg) + '</p>' : '') + '<form class="gate" id="gate-form" novalidate>' + fields +
         '<p class="err" id="g-err" role="alert" hidden></p><button type="submit" class="place go" id="g-btn">' + btn + '</button>' +
         (staffAuth === 'change' ? '<button type="button" class="place alt" data-action="gcancel">Cancel</button>' : '') + '</form>' +
-        (staffAuth === 'locked' ? '<div class="helpcard"><span class="hc-ic" aria-hidden="true"></span><div><strong>Need help?</strong><p>Cannot sign in? Ask the cafe owner to check your staff email and password.</p></div></div>' : '');
+        (staffAuth === 'locked' ? '<button type="button" class="linkbtn forgot" data-action="gforgot">Forgot password?</button><p class="snote" id="g-info" role="status" hidden></p><div class="helpcard"><span class="hc-ic" aria-hidden="true"></span><div><strong>Need help?</strong><p>' + (ROLE === 'owner' ? 'Cannot sign in? Use the owner Gmail and its password. If you forgot it, tap Forgot password and we email you a reset link.' : 'Cannot sign in? Ask the cafe owner to check your staff email and password.') + '</p></div></div>' : '');
     }
     g.innerHTML = h;
     var first = g.querySelector('input');
@@ -2981,6 +2991,7 @@ window.FIREBASE_CONFIG = {
         renderStaff();
       }, function (err) {
         staffErr = (err && err.code) || 'error';
+        if (staffErr === 'permission-denied' && !isOwner && staffAuth === 'open') { sessSet('cc-gatemsg', 'Your staff access is off. Ask the owner (or the owner has not updated the Firebase rules yet).'); lockNow(); return; }
         renderStaff();
       }));
     }
@@ -3140,15 +3151,19 @@ window.FIREBASE_CONFIG = {
       if (c.hidden) return;
       h += '<h3 class="mt-h">' + esc(c.cat) + '</h3><ul class="clist">' + c.items.filter(function (i) { return !i.hidden; }).map(function (i) {
         var so = cfgOf(i.id).soldOut;
-        return '<li class="crow' + (so ? ' off' : '') + '"><div class="mm"><div><p class="c-name">' + esc(i.name) + '</p><small>' + (so ? '<b>SOLD OUT</b>' : 'Available') + '</small></div></div><div class="mact"><button type="button" class="btn-line" data-action="msold" data-id="' + esc(i.id) + '">' + (so ? 'Back in stock' : 'Sold out') + '</button></div></li>';
+        return '<li class="crow soldrow' + (so ? ' off' : '') + '"><div class="mm"><div><p class="c-name">' + esc(i.name) + '</p><small>' + (so ? '<b>SOLD OUT</b>' : 'Available') + '</small></div></div><div class="mact"><button type="button" class="btn-line" data-action="msold" data-id="' + esc(i.id) + '">' + (so ? 'Back in stock' : 'Sold out') + '</button></div></li>';
       }).join('') + '</ul>';
     });
     return h;
   }
+  var pauseDraft = { open: false, why: '', own: '' };
+  function pauseFields() {
+    return '<div class="field"><label class="fl" for="st-pwhy">Reason</label><select id="st-pwhy">' + PAUSE_WHY.map(function (w) { return '<option value="' + esc(w) + '"' + (pauseDraft.why === w ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '<option value="_other"' + (pauseDraft.why === '_other' ? ' selected' : '') + '>Other (write below)</option></select></div><div class="field"><label class="fl" for="st-pwhy2">Your own reason (only for Other)</label><input id="st-pwhy2" type="text" maxlength="60" value="' + esc(pauseDraft.own) + '" placeholder="Power cut, gas finished..."></div>';
+  }
   function staffPausePanel() {
     if (isOwner || !allowStaff('staffPause')) return '';
-    return '<details class="more staffpause"><summary>' + (isPaused() ? 'Online orders are PAUSED. Open them again' : 'Pause online orders') + '</summary><div class="more-body">' +
-      (isPaused() ? '' : '<div class="field"><label class="fl" for="st-pwhy">Reason</label><select id="st-pwhy">' + PAUSE_WHY.map(function (w) { return '<option value="' + esc(w) + '">' + esc(w) + '</option>'; }).join('') + '<option value="_other">Other (write below)</option></select></div><div class="field"><label class="fl" for="st-pwhy2">Your own reason (only for Other)</label><input id="st-pwhy2" type="text" maxlength="60" placeholder="Power cut, gas finished..."></div>') +
+    return '<details class="more staffpause"' + (pauseDraft.open ? ' open' : '') + '><summary>' + (isPaused() ? 'Online orders are PAUSED. Open them again' : 'Pause online orders') + '</summary><div class="more-body">' +
+      (isPaused() ? '' : pauseFields()) +
       '<div class="t-btns"><button type="button" class="btn-line" data-action="pausetog">' + (isPaused() ? 'Open online orders' : 'Pause online orders') + '</button></div></div></details>';
   }
   function secAuth() {
@@ -3169,6 +3184,7 @@ window.FIREBASE_CONFIG = {
     }).then(function () {
       return db.doc('staffs/' + em).set({ name: nm.trim().slice(0, 20), phone: ph, active: true, at: Date.now() });
     }).then(function () {
+      teamDraft = { name: '', email: '', pw: '', phone: '' };
       teamMsg = nm.trim() + ' added.' + (existed ? ' This email already had a login, so the old password still works. Use Reset password if needed.' : ' Tell them the email and password.');
     }, function (err) {
       teamMsg = (err && err.code === 'auth/weak-password') ? 'Password is too weak.' : 'Could not add. Check internet and that Email/Password login is on in Firebase.';
@@ -3176,10 +3192,10 @@ window.FIREBASE_CONFIG = {
   }
   function teamTab() {
     var h = '<div class="panel"><h3>Add staff</h3><p class="fine">Each staff member gets their own Gmail and password. They sign in on the staff page. You can switch them off any time.</p>' +
-      '<div class="field"><label class="fl" for="tm-name">Name</label><input id="tm-name" type="text" maxlength="20" autocomplete="off" placeholder="Ravi"></div>' +
-      '<div class="field"><label class="fl" for="tm-email">Gmail</label><input id="tm-email" type="email" autocapitalize="off" autocomplete="off" placeholder="ravi@gmail.com"></div>' +
-      '<div class="field"><label class="fl" for="tm-pw">Password (min 6)</label><input id="tm-pw" type="text" autocapitalize="off" autocomplete="off" placeholder="Choose a password"></div>' +
-      '<div class="field"><label class="fl" for="tm-phone">Phone (optional, used to catch own-number orders)</label><input id="tm-phone" type="tel" inputmode="numeric" maxlength="14" autocomplete="off"></div>' +
+      '<div class="field"><label class="fl" for="tm-name">Name</label><input id="tm-name" type="text" maxlength="20" autocomplete="off" placeholder="Ravi" value="' + esc(teamDraft.name) + '"></div>' +
+      '<div class="field"><label class="fl" for="tm-email">Gmail</label><input id="tm-email" type="email" autocapitalize="off" autocomplete="off" placeholder="ravi@gmail.com" value="' + esc(teamDraft.email) + '"></div>' +
+      '<div class="field"><label class="fl" for="tm-pw">Password (min 6)</label><input id="tm-pw" type="text" autocapitalize="off" autocomplete="off" placeholder="Choose a password" value="' + esc(teamDraft.pw) + '"></div>' +
+      '<div class="field"><label class="fl" for="tm-phone">Phone (optional, used to catch own-number orders)</label><input id="tm-phone" type="tel" inputmode="numeric" maxlength="14" autocomplete="off" value="' + esc(teamDraft.phone) + '"></div>' +
       (teamMsg ? '<p class="snote" role="status">' + esc(teamMsg) + '</p>' : '') +
       '<div class="t-btns"><button type="button" class="btn-fill" data-action="teamadd"' + (teamBusy ? ' disabled' : '') + '>Add staff</button></div></div>';
     h += '<div class="panel"><h3>What staff can do</h3>' +
@@ -3474,8 +3490,12 @@ window.FIREBASE_CONFIG = {
   });
   document.addEventListener('input', function (e) {
     if (e.target.id === 'k-name') { kname = e.target.value.trim(); save('cc-kname', kname); }
+    if (e.target.id === 'st-pwhy2') pauseDraft.own = e.target.value;
+    if (e.target.id === 'col-code') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3); colDraft = { id: collectOpen, v: e.target.value }; }
+    var tdk = { 'tm-name': 'name', 'tm-email': 'email', 'tm-pw': 'pw', 'tm-phone': 'phone' }[e.target.id]; if (tdk) teamDraft[tdk] = e.target.value;
   });
   document.addEventListener('change', function (e) {
+    if (e.target.id === 'st-pwhy') { pauseDraft.why = e.target.value; return; }
     if (e.target.id === 'f-bday' && !e.target.readOnly) {
       var bm = /^(\d{1,2})[\/.-](\d{1,2})$/.exec(e.target.value.trim()), bdd = bm ? +bm[1] : 0, bmm = bm ? +bm[2] : 0;
       if (bm && bmm >= 1 && bmm <= 12 && bdd >= 1 && bdd <= new Date(2024, bmm, 0).getDate()) {
@@ -3683,7 +3703,7 @@ window.FIREBASE_CONFIG = {
         return '<label class="check"><input type="checkbox" data-hhsec="' + esc(c.id) + '"' + (String(st.hhSecs || '').split(',').indexOf(c.id) >= 0 ? ' checked' : '') + '><span>' + esc(c.cat) + '</span></label>';
       }).join('') + '</div></fieldset>' +
       '<p class="fine">In these hours the chosen items get this much off, and customers see a Happy hour banner. It starts and ends by itself every day.</p></div>' +
-      '<div class="panel"><h3>Orders on/off</h3><p class="fine">' + (isPaused() ? 'Online orders are PAUSED (' + esc(pauseWhy()) + '). Customers see this reason and cannot order.' : 'Online orders are open. Choose why, then pause. Customers see the reason in red.') + '</p>' + (isPaused() ? '' : '<div class="field"><label class="fl" for="st-pwhy">Reason</label><select id="st-pwhy">' + PAUSE_WHY.map(function (w) { return '<option value="' + esc(w) + '">' + esc(w) + '</option>'; }).join('') + '<option value="_other">Other (write below)</option></select></div><div class="field"><label class="fl" for="st-pwhy2">Your own reason (only for Other)</label><input id="st-pwhy2" type="text" maxlength="60" placeholder="Power cut, gas finished..."></div>') + '<div class="t-btns"><button type="button" class="btn-line" data-action="pausetog">' + (isPaused() ? 'Open online orders' : 'Pause online orders') + '</button></div></div>' +
+      '<div class="panel"><h3>Orders on/off</h3><p class="fine">' + (isPaused() ? 'Online orders are PAUSED (' + esc(pauseWhy()) + '). Customers see this reason and cannot order.' : 'Online orders are open. Choose why, then pause. Customers see the reason in red.') + '</p>' + (isPaused() ? '' : pauseFields()) + '<div class="t-btns"><button type="button" class="btn-line" data-action="pausetog">' + (isPaused() ? 'Open online orders' : 'Pause online orders') + '</button></div></div>' +
       '<div class="panel"><h3>Offers for new customers</h3><div class="pair"><div class="field"><label class="fl" for="st-bd">Birthday week (% off)</label><input id="st-bd" type="number" inputmode="numeric" min="0" max="90" value="' + esc(st.bdPct || 0) + '"></div>' +
       '<div class="field"><label class="fl" for="st-ref">Friend offer (% off first order)</label><input id="st-ref" type="number" inputmode="numeric" min="0" max="90" value="' + esc(st.refPct || 0) + '"></div></div>' +
       '<p class="fine">0 means off. Birthday: once a year, in the 3 days around the birthday the customer saved. Friend offer: the friend gets the discount; on the order card you can give the referrer +1 stamp.</p></div>' +
@@ -3704,8 +3724,8 @@ window.FIREBASE_CONFIG = {
       h += '<li class="crow"><div class="mm"><div><p class="c-name">Table ' + n + (busy ? ' · Busy' : ' · Free') + '</p>' +
         (busy ? '<small>' + esc(d.name || 'Guest') + ' · ordered ' + Math.max(0, Math.round((Date.now() - d.at) / 60000)) + ' min ago</small>' : '') +
         (on ? '<small>Code for the next guest: <b class="codebig">' + esc(staffData.codes[n] || '...') + '</b></small>' : '') + '</div></div>' +
-        '<div class="mact">' + (busy ? '<button type="button" class="btn-fill" data-action="tfree" data-id="' + n + '">Free table</button>' : '') +
-        (on ? '<button type="button" class="btn-line" data-action="codenew" data-id="' + n + '">New code</button>' : '') + '</div></li>';
+        ((busy || on) ? '<div class="mact">' + (busy ? '<button type="button" class="btn-fill" data-action="tfree" data-id="' + n + '">Free table</button>' : '') +
+        (on ? '<button type="button" class="btn-line" data-action="codenew" data-id="' + n + '">New code</button>' : '') + '</div>' : '') + '</li>';
     }
     return h + '</ul>';
   }
@@ -4146,15 +4166,14 @@ window.FIREBASE_CONFIG = {
         : '<button type="button" class="btn-line" data-action="reject" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + (staffBusy ? ' disabled' : '') + '>Reject</button>') : '') +
       (isOwner && rej && o.phone ? (isBlocked(o.phone) ? '<span class="pill s3">Number blocked</span>' : blockButton(o.phone, o.name, false)) : '') +
       (next && !rej ? '<button type="button" class="btn-fill" data-action="advance" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '" data-n="' + next[1] + '"' + (staffBusy ? ' disabled' : '') + '>' + next[0] + '</button>' : '') +
-      (st === 2 && !rej ? collectBlock(o) : '') +
-      '</div></li>';
+      '</div>' + (st === 2 && !rej ? collectBlock(o) : '') + '</li>';
   }
   function needCode(o) { return !isOwner && o.type === 'pickup' && !!o.pcode; }
   function collectBlock(o) {
     var dis = staffBusy ? ' disabled' : '';
     if (collectOpen !== o.id) return '<button type="button" class="btn-fill" data-action="collectopen" data-id="' + esc(o.id) + '"' + dis + '>Collect and take payment</button>';
     return '<div class="collectbox" role="group" aria-label="Collect payment">' +
-      (needCode(o) ? '<label class="fl" for="col-code">Customer pickup code (3 digits)</label><input id="col-code" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="___">' : '') +
+      (needCode(o) ? '<label class="fl" for="col-code">Customer pickup code (3 digits)</label><input id="col-code" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="___" value="' + esc(colDraft.id === o.id ? colDraft.v : '') + '">' : '') +
       (collectErr[o.id] ? '<p class="err" role="alert">' + esc(collectErr[o.id]) + '</p>' : '') +
       '<p class="fine">How did the customer pay ' + fmt(o.total) + '?</p><div class="t-btns">' +
       '<button type="button" class="btn-fill" data-action="collectpay" data-pm="cash" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + dis + '>Cash</button>' +
@@ -4175,10 +4194,16 @@ window.FIREBASE_CONFIG = {
       (st !== 'declined' ? '<button type="button" class="btn-line" data-action="reply" data-n="declined" data-uid="' + esc(b.uid) + '" data-id="' + esc(b.id) + '"' + dis + '>Decline</button>' : '') +
       '</div></li>';
   }
+  var lastTabShown = '';
   function renderStaff(force) {
     var el0 = $('staff-body'), tb = el0 && el0.querySelector('.stabs'), sl = tb ? tb.scrollLeft : 0, sy = window.pageYOffset;
     renderStaffInner(force);
     var tb2 = el0 && el0.querySelector('.stabs'); if (tb2 && sl) { tb2.style.scrollBehavior = 'auto'; tb2.scrollLeft = sl; tb2.style.scrollBehavior = ''; }
+    if (tb2 && lastTabShown !== staffTab) {
+      lastTabShown = staffTab;
+      var on = tb2.querySelector('[aria-pressed="true"]');
+      if (on) { tb2.style.scrollBehavior = 'auto'; tb2.scrollLeft = Math.max(0, on.offsetLeft - (tb2.clientWidth - on.offsetWidth) / 2); tb2.style.scrollBehavior = ''; }
+    }
     if (Math.abs(window.pageYOffset - sy) > 2) window.scrollTo(0, sy);
   }
   function renderStaffInner(force) {
@@ -4356,7 +4381,7 @@ window.FIREBASE_CONFIG = {
 
   applyTable();
   if (lang === 'hi') setLang('hi');
-  document.addEventListener('toggle', function (e) { if (e.target && e.target.id === 'mi-more') menuMore = e.target.open; if (e.target && e.target.id === 'pay-alt') payAlt = e.target.open; }, true);
+  document.addEventListener('toggle', function (e) { if (e.target && e.target.classList && e.target.classList.contains('staffpause')) pauseDraft.open = e.target.open; if (e.target && e.target.id === 'mi-more') menuMore = e.target.open; if (e.target && e.target.id === 'pay-alt') payAlt = e.target.open; }, true);
   startFirebase();
 })();
 
