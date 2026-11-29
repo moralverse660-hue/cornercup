@@ -837,3 +837,31 @@ html.booted #staff-body * { transition-property: transform, opacity, box-shadow,
 .crownnudge.win { border-style: solid; background: rgba(255, 200, 90, 0.2); }
 @media (prefers-reduced-motion: reduce) { .crowncard::after { animation: none; } }
 .crowncard { margin-inline: 16px; }
+
+/* v35 roles, collect, tips, team, audit */
+.collectbox { display: grid; gap: 8px; flex: 1 1 100%; padding: 12px; border-radius: 14px; border: 1px dashed var(--accent); }
+.collectbox input { width: 100%; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: inherit; }
+.t-foot { flex-wrap: wrap; }
+#cc-toast { position: fixed; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); z-index: 80; padding: 14px 16px; border-radius: 16px; background: var(--accent); color: var(--accent-ink, #fff); font-weight: 700; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.35); transform: translateY(160%); transition: transform .45s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+#cc-toast.on { transform: none; }
+.tipsum { margin-bottom: 10px; }
+.permrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 0; }
+.flaglist { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.flaglist li { overflow-wrap: anywhere; }
+.flaglist small { display: block; opacity: .7; }
+.staffpause { margin: 10px 0; }
+.dllock { margin: 0 0 6px; }
+.dllock[hidden] { display: none; }
+button:disabled.place { opacity: .5; }
+
+/* payment boxes: keep every block in its own row, no overlap on phones */
+#done-pay, #mr-pay, #done-split, #mr-split, #done-pcode, #mr-pcode, #done-ref, #done-cancel { display: block; position: static; clear: both; }
+.paybox { padding: 14px; margin: 14px 0; min-width: 0; }
+.paybox > * { min-width: 0; margin-top: 0; margin-bottom: 0; }
+.paybox .paylink { width: 100%; box-sizing: border-box; }
+.apps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.apps .btn-line { flex: none; padding-inline: 6px; font-size: 14px; white-space: nowrap; }
+.paybox .more, .paybox .payalt { margin-top: 4px; }
+.paybox .qrimg { max-width: 200px; }
+.split { padding: 14px; margin: 14px 0; min-width: 0; }
+.paybox, .split, .refcard, .cancelbox, .pcode { overflow: visible; height: auto; }

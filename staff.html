@@ -6,7 +6,7 @@
 <title>Corner Cup Staff</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap">
 <script>try{var t=localStorage.getItem('cc-theme');document.documentElement.setAttribute('data-theme',t==='light'||(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}</script>
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=35">
 </head>
 <body>
 
@@ -288,10 +288,11 @@ window.FIREBASE_CONFIG = {
 };
 
 </script>
-<script>window.CC_MODE = 'staff';</script>
+<script>window.CC_MODE = 'staff'; window.CC_ROLE = 'staff';</script>
 <script>
 (function () {
   var MODE = window.CC_MODE === 'staff' ? 'staff' : 'customer';
+  var ROLE = window.CC_ROLE === 'owner' ? 'owner' : 'staff';
   // Sample menu. Edit names, descriptions and prices here.
   // kind: coffee and drink count for the free coffee and the combo deal, food pairs with a drink.
   // custom: 'milk' = size, milk and sugar choices. 'plain' = size and sugar only.
@@ -2014,6 +2015,15 @@ window.FIREBASE_CONFIG = {
       });
     });
   }
+  function dlLock(action, o) {
+    var b = document.querySelector('[data-action="' + action + '"]');
+    if (!b) return;
+    var ok = payOpen(o), nid = action + '-lock', n = $(nid);
+    if (!n) { n = document.createElement('p'); n.id = nid; n.className = 'fine dllock'; b.parentNode.insertBefore(n, b); }
+    b.disabled = !ok;
+    n.hidden = ok || isCancelled(o);
+    n.textContent = 'You can download your receipt once the cafe starts preparing your order.';
+  }
   function downloadReceipt(o, stage, noteId) {
     var note = $(noteId);
     if (!dl) { note.textContent = 'Saving is not available here. Take a screenshot of the receipt instead.'; return; }
@@ -2048,6 +2058,7 @@ window.FIREBASE_CONFIG = {
     slot('done-cancel', $('done-receipt')).innerHTML = isCancelled(order) ? '<div class="cancelbox"><span>This order was cancelled by the cafe.</span>' + (cancelWhy(order) ? '<small>Reason: ' + esc(cancelWhy(order)) + '</small>' : '<small>Please ask the staff at the counter if you have questions.</small>') + '</div>' : '';
     slot('done-split', $('done-receipt')).innerHTML = splitHTML(order);
     slot('done-pcode', $('done-receipt')).innerHTML = pcodeHTML(order);
+    dlLock('dlrcpt', order);
     renderRate('done-rate', order, order.stage);
     $('done-stamp').textContent = order.stampMsg || '';
     $('done-stamp').hidden = !order.stampMsg;
@@ -2108,6 +2119,7 @@ window.FIREBASE_CONFIG = {
     slot('mr-pay', $('mr-receipt')).innerHTML = o.demo ? '' : payHTML(o);
     slot('mr-split', $('mr-receipt')).innerHTML = splitHTML(o);
     slot('mr-pcode', $('mr-receipt')).innerHTML = pcodeHTML(o);
+    dlLock('dlmine', o);
     renderRate('mr-rate', o, s);
   }
   function showMineList() {
@@ -2319,10 +2331,10 @@ window.FIREBASE_CONFIG = {
         var ro = mergedOrders().filter(function (x) { return x.id === mineSel; })[0];
         if (ro) reorder(ro);
       } else if (a === 'dlrcpt') {
-        if (order) downloadReceipt(order, order.stage, 'done-dl');
+        if (order && payOpen(order)) downloadReceipt(order, order.stage, 'done-dl');
       } else if (a === 'dlmine') {
         var dm = mergedOrders().filter(function (x) { return x.id === mineSel; })[0];
-        if (dm) downloadReceipt(dm, stageFor(dm), 'mr-dl');
+        if (dm && payOpen(dm)) downloadReceipt(dm, stageFor(dm), 'mr-dl');
       } else if (a === 'again') {
         var last = mergedOrders()[0];
         if (last) reorder(last);
@@ -2424,9 +2436,45 @@ window.FIREBASE_CONFIG = {
         else if (staffTab === 'bookings') bookFilter = ft;
         else segFilter = ft;
         renderStaff(true);
+      } else if (a === 'collectopen') {
+        collectOpen = id; renderStaff(true);
+      } else if (a === 'collectback') {
+        collectOpen = ''; renderStaff(true);
+      } else if (a === 'collectpay') {
+        var co = staffData.orders.filter(function (x) { return x.id === id; })[0];
+        if (!co || staffStage(co) !== 2) { collectOpen = ''; renderStaff(true); return; }
+        if (needCode(co)) {
+          if ((codeFails[id] || 0) >= 5) { collectErr[id] = 'Too many wrong codes. Ask the owner.'; renderStaff(true); return; }
+          var cv = (($('col-code') || {}).value || '').trim();
+          if (cv !== String(co.pcode)) {
+            codeFails[id] = (codeFails[id] || 0) + 1;
+            collectErr[id] = cv ? 'That code is not right.' : 'Ask the customer for the 3-digit code.';
+            if (cv) audit('wrongcode', 'Wrong pickup code entered for ' + co.token);
+            renderStaff(true); return;
+          }
+        }
+        var pm = btn.getAttribute('data-pm') === 'upi' ? 'upi' : 'cash';
+        collectOpen = ''; collectErr[id] = '';
+        staffWrite(btn.getAttribute('data-uid'), id, 'stages', 3, { paid: pm, col: staffEmail }, 'Collected ' + co.token + ' ' + fmt(co.total) + ' (' + (pm === 'upi' ? 'UPI' : 'cash') + ')');
+      } else if (a === 'teamadd') {
+        teamAdd();
+      } else if (a === 'teamtog') {
+        var tm = teamList.filter(function (x) { return x.email === id; })[0];
+        if (tm && db) db.doc('staffs/' + id).set({ active: tm.active === false }, { merge: true }).then(function () {}, function () { teamMsg = 'Could not save.'; renderStaff(true); });
+      } else if (a === 'teamreset') {
+        try { firebase.auth().sendPasswordResetEmail(id).then(function () { teamMsg = 'Password reset email sent to ' + id + '.'; renderStaff(true); }, function () { teamMsg = 'Could not send the reset email.'; renderStaff(true); }); } catch (e6) {}
+      } else if (a === 'teamdel') {
+        if (teamConfirm !== id) { teamConfirm = id; renderStaff(true); return; }
+        teamConfirm = '';
+        if (db) db.doc('staffs/' + id).delete().then(function () { teamMsg = 'Removed. They can no longer use the staff page.'; renderStaff(true); }, function () { teamMsg = 'Could not remove.'; renderStaff(true); });
+      } else if (a === 'permtog') {
+        var pk = btn.getAttribute('data-k'), pn = {}; pn[pk] = !allowStaff(pk);
+        menuWrite('settings', pn).then(function () { renderStaff(true); });
       } else if (a === 'advance') {
-        staffWrite(btn.getAttribute('data-uid'), id, 'stages', +btn.getAttribute('data-n'));
-        if (+btn.getAttribute('data-n') >= 1) maybeCrown(btn.getAttribute('data-uid'), id);
+        var ao = staffData.orders.filter(function (x) { return x.id === id; })[0], an = +btn.getAttribute('data-n');
+        if (an > 2) return;
+        staffWrite(btn.getAttribute('data-uid'), id, 'stages', an, null, (an === 1 ? 'Started preparing ' : 'Marked ready ') + (ao ? ao.token : id));
+        if (an >= 1) maybeCrown(btn.getAttribute('data-uid'), id);
       } else if (a === 'crownreset') {
         if (!crownConfirm) { crownConfirm = true; renderStaff(true); setTimeout(function () { if (crownConfirm) { crownConfirm = false; renderStaff(true); } }, 6000); return; }
         crownConfirm = false;
@@ -2473,11 +2521,13 @@ window.FIREBASE_CONFIG = {
         db.doc('tablecodes/' + id).set({ code: newCode(staffData.codes[id] || '') }).then(function () {}, function () {});
       } else if (a === 'reject') {
         var ro = staffData.orders.filter(function (x) { return x.id === id; })[0];
+        if (!ro || staffStage(ro) !== 0) { rejConfirm = ''; staffNote = 'An order can only be rejected before it is started.'; renderStaff(true); return; }
         if (rejConfirm !== id) { rejConfirm = id; renderStaff(true); return; }
         rejConfirm = '';
         var why = btn.getAttribute('data-why') || '';
+        if (!why) { renderStaff(true); return; }
         if (why && db) { var wp = { why: {} }; wp.why[id] = why; db.doc('status/' + btn.getAttribute('data-uid')).set(wp, { merge: true }).then(function () {}, function () {}); }
-        staffWrite(btn.getAttribute('data-uid'), id, 'stages', 4);
+        staffWrite(btn.getAttribute('data-uid'), id, 'stages', 4, null, 'Rejected ' + (ro ? ro.token : id) + ': ' + why);
         var tt = ro && ro.type === 'dinein' && staffData.tables[ro.table];
         if (tt && tt.uid === ro.uid && db) db.doc('tables/' + ro.table).delete().then(function () {}, function () {});
       } else if (a === 'tip') {
@@ -2489,7 +2539,9 @@ window.FIREBASE_CONFIG = {
           if (pw === '_other') pw = ($('st-pwhy2') ? $('st-pwhy2').value : '').trim().slice(0, 60);
           if (!pw) { setMsg = 'Choose a reason, or write your own, so customers know why.'; renderStaff(true); return; }
         }
-        menuWrite('settings', { paused: isPaused() ? '' : '1', pausedWhy: isPaused() ? '' : pw }).then(function () { setMsg = menuNote || (isPaused() ? 'Online orders are paused.' : 'Online orders are open.'); renderStaff(true); });
+        var pwr = { paused: isPaused() ? '' : '1', pausedWhy: isPaused() ? '' : pw };
+        if (!isOwner) { if (!allowStaff('staffPause')) return; pwr.pausedBy = myName(); pwr.pausedAt = Date.now(); audit('pause', isPaused() ? 'Opened online orders again' : 'Paused online orders: ' + pw); }
+        menuWrite('settings', pwr).then(function () { setMsg = menuNote || (isPaused() ? 'Online orders are paused.' : 'Online orders are open.'); renderStaff(true); });
       } else if (a === 'cleanold') {
         cleanOld();
       } else if (a === 'refreward') {
@@ -2540,7 +2592,14 @@ window.FIREBASE_CONFIG = {
       } else if (a === 'calldone') {
         if (db) db.doc('calls/' + btn.getAttribute('data-uid')).delete().then(function () {}, function () { staffErr = 'error'; renderStaff(true); });
       } else if (a === 'msold') {
-        menuWrite(id, { soldOut: !cfgOf(id).soldOut }).then(function () { renderStaff(true); });
+        var sp = { soldOut: !cfgOf(id).soldOut };
+        if (!isOwner) {
+          if (!allowStaff('staffSold')) { menuNote = 'The owner has switched this off.'; renderStaff(true); return; }
+          sp.soldBy = myName(); sp.soldAt = Date.now();
+          var sn2 = ''; MENU.forEach(function (c) { c.items.forEach(function (i) { if (i.id === id) sn2 = i.name; }); });
+          audit('sold', (sp.soldOut ? 'Marked Sold out: ' : 'Back in stock: ') + (sn2 || id));
+        }
+        menuWrite(id, sp).then(function () { renderStaff(true); });
       } else if (a === 'kbig') {
         kitchenBig = !kitchenBig;
         try {
@@ -2577,6 +2636,8 @@ window.FIREBASE_CONFIG = {
         autoHindi(id);
       } else if (a === 'dlcust') {
         exportCustomers();
+      } else if (a === 'dlorders' && !isOwner) {
+        return;
       } else if (a === 'dlorders') {
         exportOrders();
       } else if (a === 'medit') {
@@ -2797,6 +2858,7 @@ window.FIREBASE_CONFIG = {
   var seenOrders = {}, callSig = {}, menuNote = '', actx = null;
   var tableCount = Math.min(40, Math.max(1, +load('cc-tables', 10) || 10));
   var staffSubs = null, staffSlow = false, staffErr = '', staffBusy = false, staffTimer = null, staffDirty = false;
+  var staffMe = null, teamList = [], auditList = [], gateMsg = '', collectOpen = '', collectErr = {}, codeFails = {}, teamMsg = '', teamBusy = false, teamConfirm = '', auditSeenInit = false;
   var staffTab = 'orders', ordersFilter = 'active', bookFilter = 'pending', segFilter = 'due';
   var staffAuth = 'checking', cfg = null, cfgAsked = false, tries = 0, blockedUntil = 0;
   var sentMap = load('cc-sent', {});
@@ -2852,11 +2914,11 @@ window.FIREBASE_CONFIG = {
         title = 'Change password'; intro = 'Enter the current password, then the new one.';
         fields = gateField('g-cur', 'Current password', 'current-password') + gateField('g-pw', 'New password', 'new-password') + gateField('g-pw2', 'Repeat new password', 'new-password'); btn = 'Save password';
       } else {
-        title = 'Staff login'; intro = 'Sign in with your staff email and password.';
+        title = ROLE === 'owner' ? 'Owner login' : 'Staff login'; intro = ROLE === 'owner' ? 'Sign in with the owner email and password.' : 'Sign in with your staff email and password.';
         fields = '<div class="field"><label class="fl ico ic-mail" for="g-email">Email</label><div class="inp"><span class="inp-ic ic-mail-i" aria-hidden="true"></span><input id="g-email" type="email" autocomplete="username" placeholder="Enter your staff email"></div></div>' + gateField('g-pw', 'Password', 'current-password'); btn = 'Sign in';
       }
       h = '<div class="gate-hero"><span class="logo-ring" aria-hidden="true"></span><h2 class="gate-title">' + title + '</h2><p class="fine">' + intro + '</p></div>' +
-        '<form class="gate" id="gate-form" novalidate>' + fields +
+        (gateMsg ? '<p class="snote" role="alert">' + esc(gateMsg) + '</p>' : '') + '<form class="gate" id="gate-form" novalidate>' + fields +
         '<p class="err" id="g-err" role="alert" hidden></p><button type="submit" class="place go" id="g-btn">' + btn + '</button>' +
         (staffAuth === 'change' ? '<button type="button" class="place alt" data-action="gcancel">Cancel</button>' : '') + '</form>' +
         (staffAuth === 'locked' ? '<div class="helpcard"><span class="hc-ic" aria-hidden="true"></span><div><strong>Need help?</strong><p>Cannot sign in? Ask the cafe owner to check your staff email and password.</p></div></div>' : '');
@@ -2939,6 +3001,7 @@ window.FIREBASE_CONFIG = {
       if (fresh) beep();
       recordSales();
       pushQueue();
+      checkTips();
     });
     sub('calls', function (snap) {
       var list = snap.docs.map(function (d) { return Object.assign({ uid: d.id }, d.data() || {}); }), fresh = false;
@@ -2968,6 +3031,11 @@ window.FIREBASE_CONFIG = {
       sub('feedback', function (snap) { staffData.feedback = flat(snap, 'feedback'); });
       sub('days', function (snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data() || {}; }); staffData.days = m; });
       sub('blocked', function (snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data() || {}; }); staffData.blocked = m; });
+      sub('staffs', function (snap) { teamList = snap.docs.map(function (d) { return Object.assign({ email: d.id }, d.data() || {}); }); });
+      staffSubs.push(db.collection('audit').orderBy('at', 'desc').limit(150).onSnapshot(function (snap) {
+        auditList = snap.docs.map(function (d) { return d.data() || {}; }).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+        auditNotify(); renderStaff();
+      }, function () {}));
     } else { staffLoaded.feedback = true; staffLoaded.customers = true; }
     sub('bookings', function (snap) { staffData.bookings = flat(snap, 'bookings'); });
     sub('status', function (snap) {
@@ -2976,6 +3044,7 @@ window.FIREBASE_CONFIG = {
       staffData.status = m;
       recordSales();
       pushQueue();
+      checkTips();
     });
     if (isOwner) sub('customers', function (snap) { staffData.customers = snap.docs.map(function (d) { return d.data() || {}; }); });
     staffTimer = setTimeout(function () {
@@ -3003,7 +3072,153 @@ window.FIREBASE_CONFIG = {
     return (s && s.bookings && s.bookings[b.id]) || 'pending';
   }
   var staffNote = '';
-  function staffWrite(userId, itemId, field, value) {
+
+  // Roles, audit log, tips
+  function myName() { return (staffMe && staffMe.name) || (isOwner ? 'Owner' : String(staffEmail || '').split('@')[0]) || 'Staff'; }
+  function audit(act, text) {
+    if (!db || !staffEmail || isOwner) return;
+    db.collection('audit').add({ by: staffEmail, name: myName(), act: act, text: String(text || '').slice(0, 160), at: Date.now() }).then(function () {}, function () {});
+  }
+  function allowStaff(k) { return isOwner || setting(k, true) !== false; }
+  function toast(msg) {
+    var el = $('cc-toast');
+    if (!el) { el = document.createElement('div'); el.id = 'cc-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.textContent = msg; el.classList.add('on');
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.classList.remove('on'); }, 7000);
+  }
+  function tipRows() {
+    var out = [];
+    staffData.orders.forEach(function (o) {
+      var t = o.rec && +o.rec.tip > 0 ? +o.rec.tip : 0;
+      if (!t || staffStage(o) !== 3) return;
+      var st = staffData.status[o.uid] || {}, sid = st.sid && st.sid[o.id];
+      out.push({ id: o.id, token: o.token, tip: t, sid: sid || '', name: sid ? ((st.by && st.by[o.id]) || sid.split('@')[0]) : 'Not credited', at: (st.doneAt && st.doneAt[o.id]) || o.placedAt || 0 });
+    });
+    return out.sort(function (a, b) { return b.at - a.at; });
+  }
+  function checkTips() {
+    if (!isStaff || !staffLoaded.orders || !staffLoaded.status || !staffEmail) return;
+    var key = 'cc-tipseen-' + staffEmail, seen = load(key, null), rows = tipRows().filter(function (r) { return isOwner || r.sid === staffEmail; });
+    if (!seen) { save(key, rows.map(function (r) { return r.id; })); return; }
+    var fresh = rows.filter(function (r) { return seen.indexOf(r.id) < 0; });
+    if (!fresh.length) return;
+    save(key, seen.concat(fresh.map(function (r) { return r.id; })).slice(-400));
+    var sum = fresh.reduce(function (a, r) { return a + r.tip; }, 0);
+    toast(isOwner ? 'Tip ' + fmt(sum) + ' for ' + fresh[0].name + (fresh.length > 1 ? ' and others' : '') : 'You received a tip ' + fmt(sum) + ' 🎉');
+    beep(true);
+  }
+  function auditNotify() {
+    var key = 'cc-auditseen', last = +load(key, 0) || 0;
+    if (!auditSeenInit) { auditSeenInit = true; if (!last) { save(key, Date.now()); return; } }
+    var fresh = auditList.filter(function (a) { return a.at > last && ['pause', 'sold', 'wrongcode'].indexOf(a.act) >= 0; });
+    if (!fresh.length) return;
+    save(key, Math.max.apply(null, fresh.map(function (a) { return a.at; })));
+    toast('⚠ ' + fresh[0].name + ': ' + fresh[0].text + (fresh.length > 1 ? ' (+' + (fresh.length - 1) + ' more)' : ''));
+    beep(true);
+  }
+  function sumTips(rows, from) { return rows.filter(function (r) { return r.at >= from; }).reduce(function (a, r) { return a + r.tip; }, 0); }
+  function myTipsTab() {
+    var rows = tipRows().filter(function (r) { return r.sid === staffEmail; }), d0 = new Date().setHours(0, 0, 0, 0), w0 = Date.now() - 7 * 86400000;
+    var h = '<div class="sumstrip tipsum"><div><b>' + fmt(sumTips(rows, d0)) + '</b><span>Today</span></div><div><b>' + fmt(sumTips(rows, w0)) + '</b><span>Last 7 days</span></div><div><b>' + fmt(sumTips(rows, 0)) + '</b><span>Total</span></div></div>';
+    h += '<p class="fine">A tip goes to the person who started preparing the order. It counts when the order is completed.</p>';
+    h += rows.length ? '<ul class="tickets tiplist">' + rows.slice(0, 80).map(function (r) { return '<li class="ticket"><div class="t-head"><span class="t-token">' + esc(r.token) + '</span><span class="pill s3">+' + fmt(r.tip) + '</span></div><p class="t-meta">' + esc(new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</p></li>'; }).join('') + '</ul>' : '<div class="emptycard"><span class="empty-art" aria-hidden="true"></span><h3>No tips yet</h3><p>Tips from orders you prepare will show up here.</p></div>';
+    return h;
+  }
+  function tipsOwnerTab() {
+    var rows = tipRows(), d0 = new Date().setHours(0, 0, 0, 0), w0 = Date.now() - 7 * 86400000, by = {};
+    rows.forEach(function (r) { var k = r.sid || '_none'; (by[k] = by[k] || { name: r.name, rows: [] }).rows.push(r); });
+    var h = '<div class="sumstrip tipsum"><div><b>' + fmt(sumTips(rows, d0)) + '</b><span>Today</span></div><div><b>' + fmt(sumTips(rows, w0)) + '</b><span>Last 7 days</span></div><div><b>' + fmt(sumTips(rows, 0)) + '</b><span>Total</span></div></div>';
+    var keys = Object.keys(by);
+    h += keys.length ? '<ul class="tickets tiplist">' + keys.map(function (k) { var g = by[k]; return '<li class="ticket"><div class="t-head"><span class="t-token">' + esc(g.name) + '</span><span class="pill s3">' + fmt(sumTips(g.rows, 0)) + '</span></div><p class="t-meta">Today ' + fmt(sumTips(g.rows, d0)) + ' · 7 days ' + fmt(sumTips(g.rows, w0)) + ' · ' + g.rows.length + ' orders</p></li>'; }).join('') + '</ul>' : '<div class="emptycard"><span class="empty-art" aria-hidden="true"></span><h3>No tips yet</h3><p>Tips are credited to the staff who start preparing each order.</p></div>';
+    return h;
+  }
+  function soldTab() {
+    var h = '<p class="fine">Mark an item Sold out when it is finished. The owner is told. Tap again when it is back.</p>';
+    if (!allowStaff('staffSold')) return h + '<p class="snote">The owner has switched this off for staff.</p>';
+    if (menuNote) h += '<p class="snote" role="status">' + esc(menuNote) + '</p>';
+    MENU.forEach(function (c) {
+      if (c.hidden) return;
+      h += '<h3 class="mt-h">' + esc(c.cat) + '</h3><ul class="clist">' + c.items.filter(function (i) { return !i.hidden; }).map(function (i) {
+        var so = cfgOf(i.id).soldOut;
+        return '<li class="crow' + (so ? ' off' : '') + '"><div class="mm"><div><p class="c-name">' + esc(i.name) + '</p><small>' + (so ? '<b>SOLD OUT</b>' : 'Available') + '</small></div></div><div class="mact"><button type="button" class="btn-line" data-action="msold" data-id="' + esc(i.id) + '">' + (so ? 'Back in stock' : 'Sold out') + '</button></div></li>';
+      }).join('') + '</ul>';
+    });
+    return h;
+  }
+  function staffPausePanel() {
+    if (isOwner || !allowStaff('staffPause')) return '';
+    return '<details class="more staffpause"><summary>' + (isPaused() ? 'Online orders are PAUSED. Open them again' : 'Pause online orders') + '</summary><div class="more-body">' +
+      (isPaused() ? '' : '<div class="field"><label class="fl" for="st-pwhy">Reason</label><select id="st-pwhy">' + PAUSE_WHY.map(function (w) { return '<option value="' + esc(w) + '">' + esc(w) + '</option>'; }).join('') + '<option value="_other">Other (write below)</option></select></div><div class="field"><label class="fl" for="st-pwhy2">Your own reason (only for Other)</label><input id="st-pwhy2" type="text" maxlength="60" placeholder="Power cut, gas finished..."></div>') +
+      '<div class="t-btns"><button type="button" class="btn-line" data-action="pausetog">' + (isPaused() ? 'Open online orders' : 'Pause online orders') + '</button></div></div></details>';
+  }
+  function secAuth() {
+    var a; try { a = firebase.app('sec'); } catch (e) { a = firebase.initializeApp(window.FIREBASE_CONFIG, 'sec'); }
+    return a.auth();
+  }
+  function teamAdd() {
+    var nm = ($('tm-name') || {}).value || '', em = (($('tm-email') || {}).value || '').trim().toLowerCase(), pw = ($('tm-pw') || {}).value || '', ph = String((($('tm-phone') || {}).value || '')).replace(/\D/g, '').slice(-10);
+    if (!nm.trim()) { teamMsg = 'Write the staff name.'; renderStaff(true); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { teamMsg = 'Write a correct Gmail address.'; renderStaff(true); return; }
+    if (OWNERS.indexOf(em) >= 0) { teamMsg = 'That is the owner email.'; renderStaff(true); return; }
+    if (pw.length < 6) { teamMsg = 'Password needs at least 6 characters.'; renderStaff(true); return; }
+    teamBusy = true; teamMsg = 'Adding...'; renderStaff(true);
+    var a = secAuth(), existed = false;
+    a.createUserWithEmailAndPassword(em, pw).then(function () { return a.signOut(); }, function (err) {
+      if (err && err.code === 'auth/email-already-in-use') { existed = true; return; }
+      throw err;
+    }).then(function () {
+      return db.doc('staffs/' + em).set({ name: nm.trim().slice(0, 20), phone: ph, active: true, at: Date.now() });
+    }).then(function () {
+      teamMsg = nm.trim() + ' added.' + (existed ? ' This email already had a login, so the old password still works. Use Reset password if needed.' : ' Tell them the email and password.');
+    }, function (err) {
+      teamMsg = (err && err.code === 'auth/weak-password') ? 'Password is too weak.' : 'Could not add. Check internet and that Email/Password login is on in Firebase.';
+    }).then(function () { teamBusy = false; renderStaff(true); });
+  }
+  function teamTab() {
+    var h = '<div class="panel"><h3>Add staff</h3><p class="fine">Each staff member gets their own Gmail and password. They sign in on the staff page. You can switch them off any time.</p>' +
+      '<div class="field"><label class="fl" for="tm-name">Name</label><input id="tm-name" type="text" maxlength="20" autocomplete="off" placeholder="Ravi"></div>' +
+      '<div class="field"><label class="fl" for="tm-email">Gmail</label><input id="tm-email" type="email" autocapitalize="off" autocomplete="off" placeholder="ravi@gmail.com"></div>' +
+      '<div class="field"><label class="fl" for="tm-pw">Password (min 6)</label><input id="tm-pw" type="text" autocapitalize="off" autocomplete="off" placeholder="Choose a password"></div>' +
+      '<div class="field"><label class="fl" for="tm-phone">Phone (optional, used to catch own-number orders)</label><input id="tm-phone" type="tel" inputmode="numeric" maxlength="14" autocomplete="off"></div>' +
+      (teamMsg ? '<p class="snote" role="status">' + esc(teamMsg) + '</p>' : '') +
+      '<div class="t-btns"><button type="button" class="btn-fill" data-action="teamadd"' + (teamBusy ? ' disabled' : '') + '>Add staff</button></div></div>';
+    h += '<div class="panel"><h3>What staff can do</h3>' +
+      '<div class="permrow"><span>Pause online orders</span><button type="button" class="btn-line" data-action="permtog" data-k="staffPause" aria-pressed="' + allowStaff('staffPause') + '">' + (allowStaff('staffPause') ? 'Allowed · tap to stop' : 'Off · tap to allow') + '</button></div>' +
+      '<div class="permrow"><span>Mark items Sold out</span><button type="button" class="btn-line" data-action="permtog" data-k="staffSold" aria-pressed="' + allowStaff('staffSold') + '">' + (allowStaff('staffSold') ? 'Allowed · tap to stop' : 'Off · tap to allow') + '</button></div>' +
+      '<p class="fine">You get an alert here each time staff pause orders or mark something sold out.</p></div>';
+    h += '<h3 class="mt-h">Your staff (' + teamList.length + ')</h3>';
+    h += teamList.length ? '<ul class="clist">' + teamList.sort(function (a, b) { return (a.name || '').localeCompare(b.name || ''); }).map(function (t) {
+      var on = t.active !== false;
+      return '<li class="crow' + (on ? '' : ' off') + '"><div class="mm"><div><p class="c-name">' + esc(t.name || '') + ' <span class="pill ' + (on ? 's3' : 'bad') + '">' + (on ? 'Active' : 'Off') + '</span></p><small>' + esc(t.email) + (t.phone ? ' · ' + esc(t.phone) : '') + '</small></div></div>' +
+        '<div class="mact"><button type="button" class="btn-line" data-action="teamtog" data-id="' + esc(t.email) + '">' + (on ? 'Switch off' : 'Switch on') + '</button>' +
+        '<button type="button" class="btn-line" data-action="teamreset" data-id="' + esc(t.email) + '">Reset password</button>' +
+        '<button type="button" class="btn-line danger" data-action="teamdel" data-id="' + esc(t.email) + '">' + (teamConfirm === t.email ? 'Tap again to remove' : 'Remove') + '</button></div></li>';
+    }).join('') + '</ul>' : '<p class="snote">No staff added yet.</p>';
+    return h;
+  }
+  function auditTab() {
+    var d0 = new Date().setHours(0, 0, 0, 0), w0 = Date.now() - 7 * 86400000, flags = [], tally = {};
+    var phones = {}; teamList.forEach(function (t) { if (t.phone && t.active !== false) phones[String(t.phone).slice(-10)] = t.name || t.email; });
+    staffData.orders.forEach(function (o) {
+      if ((o.placedAt || 0) < w0) return;
+      var st = staffData.status[o.uid] || {}, ph = String(o.phone || '').slice(-10);
+      if (ph && phones[ph]) flags.push(['Order ' + o.token + ' was placed with the phone number of staff ' + phones[ph] + '.', o.placedAt]);
+      if (staffStage(o) === 3) {
+        var ra = st.readyAt && st.readyAt[o.id], da = st.doneAt && st.doneAt[o.id];
+        if (ra && da && da - ra < 60000) flags.push(['Order ' + o.token + ' went Ready to Collected in ' + Math.max(0, Math.round((da - ra) / 1000)) + ' seconds (' + ((st.col && st.col[o.id]) || '?').split('@')[0] + ').', da]);
+        if (da && da >= d0 && st.paid && st.paid[o.id]) { var who = (st.col && st.col[o.id]) || 'unknown', k = tally[who] = tally[who] || { cash: 0, upi: 0, n: 0 }; k[st.paid[o.id] === 'upi' ? 'upi' : 'cash'] += (+o.total || 0); k.n++; }
+      }
+    });
+    var rj = {}; auditList.forEach(function (a) { if (a.act === 'reject' && a.at >= d0) rj[a.name] = (rj[a.name] || 0) + 1; if (a.act === 'wrongcode' && a.at >= w0) flags.push([a.name + ': ' + a.text, a.at]); });
+    Object.keys(rj).forEach(function (n) { if (rj[n] >= 3) flags.push([n + ' rejected ' + rj[n] + ' orders today.', Date.now()]); });
+    flags.sort(function (a, b) { return b[1] - a[1]; });
+    var h = '<div class="panel"><h3>Watch list (last 7 days)</h3>' + (flags.length ? '<ul class="flaglist">' + flags.slice(0, 40).map(function (f) { return '<li><b>⚠</b> ' + esc(f[0]) + ' <small>' + esc(new Date(f[1]).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</small></li>'; }).join('') + '</ul>' : '<p class="fine">Nothing suspicious found.</p>') + '</div>';
+    var tk = Object.keys(tally);
+    h += '<div class="panel"><h3>Money collected today, per staff</h3>' + (tk.length ? '<ul class="flaglist">' + tk.map(function (w) { var k = tally[w], nm = (teamList.filter(function (t) { return t.email === w; })[0] || {}).name || w.split('@')[0]; return '<li><b>' + esc(nm) + '</b>: Cash ' + fmt(k.cash) + ' · UPI ' + fmt(k.upi) + ' · ' + k.n + ' orders</li>'; }).join('') + '</ul><p class="fine">Match the Cash number with the cash in the drawer.</p>' : '<p class="fine">No collected orders today.</p>') + '</div>';
+    h += '<div class="panel"><h3>Staff activity</h3>' + (auditList.length ? '<ul class="flaglist">' + auditList.slice(0, 80).map(function (a) { return '<li><b>' + esc(a.name || a.by) + '</b>: ' + esc(a.text) + ' <small>' + esc(new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</small></li>'; }).join('') + '</ul>' : '<p class="fine">No staff activity yet.</p>') + '</div>';
+    return h;
+  }
+  function staffWrite(userId, itemId, field, value, extra, auditText) {
     if (!db || staffBusy || !userId || !itemId) return;
     staffBusy = true; staffNote = '';
     renderStaff(true);
@@ -3011,7 +3226,11 @@ window.FIREBASE_CONFIG = {
     var patch = {};
     patch[field] = {};
     patch[field][itemId] = value;
-    if (field === 'stages' && value === 1) { patch.by = {}; patch.by[itemId] = kname || String(staffEmail || '').split('@')[0] || 'Staff'; }
+    if (field === 'stages' && value === 1) { patch.by = {}; patch.by[itemId] = kname || String(staffEmail || '').split('@')[0] || 'Staff'; patch.sid = {}; patch.sid[itemId] = staffEmail; }
+    if (field === 'stages' && value === 2) { patch.readyAt = {}; patch.readyAt[itemId] = Date.now(); }
+    if (field === 'stages' && value === 3) { patch.doneAt = {}; patch.doneAt[itemId] = Date.now(); }
+    if (extra) Object.keys(extra).forEach(function (k) { patch[k] = patch[k] || {}; patch[k][itemId] = extra[k]; });
+    var wrote = false;
     // Read the latest value first. A merge write changes only this one order and never touches the customer's other orders.
     ref.get().then(function (sn) {
       var d = sn.exists ? (sn.data() || {}) : {}, cur = d[field] && d[field][itemId];
@@ -3020,8 +3239,9 @@ window.FIREBASE_CONFIG = {
         staffNote = (who && value === 1) ? who + ' already started this order.' : 'Someone else already did this step for this order. The list now shows the latest.';
         return;
       }
+      wrote = true;
       return ref.set(patch, { merge: true });
-    }).then(function () { staffErr = ''; }, function (err) {
+    }).then(function () { staffErr = ''; if (wrote && auditText) audit(field === 'stages' ? ['', 'start', 'ready', 'collect', 'reject'][value] : field, auditText); }, function (err) {
       staffErr = (err && err.code) || 'error';
     }).then(function () {
       staffBusy = false;
@@ -3218,6 +3438,7 @@ window.FIREBASE_CONFIG = {
     var pw = ($('g-pw') || {}).value || '', pw2 = ($('g-pw2') || {}).value || '', cur = ($('g-cur') || {}).value || '';
     $('g-btn').disabled = true;
     if (staffAuth === 'locked') {
+      gateMsg = '';
       var em = ($('g-email') || {}).value || '';
       if (Date.now() < blockedUntil) { gateError('Too many tries. Wait a few seconds and try again.'); return; }
       if (!em.trim() || !pw) { gateError('Enter your email and password.'); return; }
@@ -3492,12 +3713,12 @@ window.FIREBASE_CONFIG = {
   function lateMin() { return Math.min(120, Math.max(3, +setting('lateMin', 10) || 10)); }
   function isLate(o) { var base = o.due || o.placedAt; return staffStage(o) < 2 && base && (Date.now() - base) / 60000 >= lateMin(); }
   function byName(o) { var st = staffData.status[o.uid]; return (st && st.by && st.by[o.id]) || ''; }
-  function maskPhone(ph) { ph = String(ph || ''); return ph ? '••••• ' + ph.slice(-4) : ''; }
+  function maskPhone(ph) { ph = String(ph || ''); return ph ? '•••• •• ' + ph.slice(-3) : ''; }
   function isBlocked(ph) { return !!(staffData.blocked[ph] || blockedLocal[ph]); }
   function kitchenTab(orders) {
     var late = orders.filter(isLate).length;
-    var h = '<div class="kbar"><div class="field"><label class="fl" for="k-name">Your name (shown on orders you start)</label>' +
-      '<input id="k-name" type="text" maxlength="20" autocomplete="off" value="' + esc(kname) + '" placeholder="e.g. Ravi"></div>' +
+    var h = '<div class="kbar">' + (isOwner ? '<div class="field"><label class="fl" for="k-name">Your name (shown on orders you start)</label>' +
+      '<input id="k-name" type="text" maxlength="20" autocomplete="off" value="' + esc(kname) + '" placeholder="e.g. Ravi"></div>' : '<p class="fine">Signed in as <b>' + esc(myName()) + '</b>. Orders you start carry your name.</p>') +
       '<div class="t-btns"><button type="button" class="btn-line" data-action="kbig">' + (kitchenBig ? 'Exit big screen' : 'Big screen') + '</button></div></div>';
     if (late) h += '<p class="snote late-note" role="status">⏱ ' + late + (late === 1 ? ' order is' : ' orders are') + ' late (over ' + lateMin() + ' minutes)</p>';
     var cols = [['New', 0], ['Preparing', 1], ['Ready', 2]];
@@ -3884,7 +4105,7 @@ window.FIREBASE_CONFIG = {
   }
   function discountLine(o) {
     var r = o.rec;
-    if (o.type === 'pickup' && o.pcode) return '<p class="t-note"><b>Pickup code: ' + esc(o.pcode) + '</b>. Check it when you hand over the order.</p>' + discountLine2(o);
+    if (o.type === 'pickup' && o.pcode) return (isOwner ? '<p class="t-note"><b>Pickup code: ' + esc(o.pcode) + '</b> (staff must ask the customer for it).</p>' : '<p class="t-note">Ask the customer for their 3-digit pickup code before handing over.</p>') + discountLine2(o);
     return discountLine2(o);
   }
   function discountLine2(o) {
@@ -3897,7 +4118,7 @@ window.FIREBASE_CONFIG = {
     if (+r.promo > 0) p.push(esc(r.code || 'Promo') + ' −' + fmt(r.promo));
     if (+r.ext > 0) p.push((r.extKind === 'bday' ? 'Birthday' : 'Friend offer') + ' −' + fmt(r.ext));
     var out = p.length ? '<p class="t-note">Discounts: ' + p.join(' · ') + '</p>' : '';
-    if (+r.tip > 0) out += '<p class="t-note"><b>Tip: ' + fmt(r.tip) + '</b> (included in the total)</p>';
+    if (+r.tip > 0) out += '<p class="t-note"><b>Tip: ' + fmt(r.tip) + '</b> (included in the total)' + (byName(o) ? ' · goes to ' + esc(byName(o)) : '') + '</p>';
     if (o.ref) {
       var done = staffData.status[o.uid] && staffData.status[o.uid].refd && staffData.status[o.uid].refd[o.id];
       out += '<p class="t-note">Referred by code ' + esc(o.ref) + '. ' + (done ? 'Referrer already rewarded.' : '') + '</p>' + (!done && isOwner && staffStage(o) === 3 ? '<button type="button" class="btn-line" data-action="refreward" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '" data-ref="' + esc(o.ref) + '">Reward referrer (+1 stamp)</button>' : '');
@@ -3908,23 +4129,37 @@ window.FIREBASE_CONFIG = {
     var raw = staffStage(o), rej = raw === 4, st = Math.min(3, raw);
     var mins = Math.round((Date.now() - o.placedAt) / 60000);
     var late = isLate(o), by = st === 1 ? byName(o) : '';
-    var next = rej ? null : [['Start preparing', 1], ['Mark ready', 2], ['Complete and take payment', 3]][st];
+    var next = rej || st >= 2 ? null : [['Start preparing', 1], ['Mark ready', 2]][st];
+    var sd = staffData.status[o.uid] || {}, paidHow = sd.paid && sd.paid[o.id];
     var items = (o.items || []).map(function (i) {
       return '<li>' + esc(i.t) + (i.sub ? '<small>' + esc(i.sub) + '</small>' : '') + '</li>';
     }).join('');
     return '<li class="ticket' + (st === 0 ? ' new' : '') + (late ? ' late' : '') + '">' +
       '<div class="t-head"><span class="t-token">' + esc(o.token) + '</span><span class="pill ' + (rej ? 'bad' : 's' + st) + '">' + (rej ? 'Rejected' : STAGE_NAMES[st] + (by ? ' · ' + esc(by) : '')) + '</span></div>' +
-      '<p class="t-meta">' + esc(o.name) + (o.phone ? ' · ' + esc(isOwner ? showPhone(o.phone) : maskPhone(o.phone)) : '') + ' · ' + (o.type === 'dinein' ? 'Table ' + esc(o.table) : 'Pickup') + ' · ' + clock(o.placedAt) + (o.due ? ' · COLLECT AT ' + clock(o.due) : '') + (o.type === 'pickup' && o.pcode ? ' · CODE ' + esc(o.pcode) : '') + (st < 3 ? ' (' + mins + ' min ago)' + (late ? ' <b class="late-tag">LATE</b>' : '') : '') + '</p>' +
+      '<p class="t-meta">' + esc(o.name) + (o.phone ? ' · ' + esc(isOwner ? showPhone(o.phone) : maskPhone(o.phone)) : '') + ' · ' + (o.type === 'dinein' ? 'Table ' + esc(o.table) : 'Pickup') + ' · ' + clock(o.placedAt) + (o.due ? ' · COLLECT AT ' + clock(o.due) : '') + (isOwner && o.type === 'pickup' && o.pcode ? ' · CODE ' + esc(o.pcode) : '') + (st < 3 ? ' (' + mins + ' min ago)' + (late ? ' <b class="late-tag">LATE</b>' : '') : '') + '</p>' +
       '<ul class="t-rows">' + items + '</ul>' +
       (o.note ? '<p class="t-note">Note: ' + esc(o.note) + '</p>' : '') + discountLine(o) +
       (orderCheck(o).length ? '<p class="t-warn" role="alert">⚠ Check this order before taking money: ' + orderCheck(o).map(esc).join('; ') + '.</p>' : '') +
-      '<div class="t-foot"><strong>' + fmt(o.total) + ' · ' + (rej ? 'Not served' : st >= 3 ? 'Paid' : 'To collect') + '</strong>' +
-      (st < 3 ? (rejConfirm === o.id
-        ? '<div class="whyrow" role="group" aria-label="Reason for rejecting">' + ['Out of stock', 'Too busy', 'Closing soon', 'No reason'].map(function (w) { return '<button type="button" class="btn-line" data-action="reject" data-why="' + (w === 'No reason' ? '' : esc(w)) + '" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + (staffBusy ? ' disabled' : '') + '>' + w + '</button>'; }).join('') + '<button type="button" class="btn-line" data-action="rejback">Back</button></div>'
+      '<div class="t-foot"><strong>' + fmt(o.total) + ' · ' + (rej ? 'Not served' : st >= 3 ? 'Paid' + (paidHow ? ' · ' + (paidHow === 'upi' ? 'UPI' : 'Cash') : '') : 'To collect') + '</strong>' +
+      (st === 0 ? (rejConfirm === o.id
+        ? '<div class="whyrow" role="group" aria-label="Reason for rejecting">' + ['Out of stock', 'Too busy', 'Closing soon', 'Item not available'].map(function (w) { return '<button type="button" class="btn-line" data-action="reject" data-why="' + esc(w) + '" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + (staffBusy ? ' disabled' : '') + '>' + w + '</button>'; }).join('') + '<button type="button" class="btn-line" data-action="rejback">Back</button></div>'
         : '<button type="button" class="btn-line" data-action="reject" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + (staffBusy ? ' disabled' : '') + '>Reject</button>') : '') +
-      (rej && o.phone ? (isBlocked(o.phone) ? '<span class="pill s3">Number blocked</span>' : blockButton(o.phone, o.name, false)) : '') +
+      (isOwner && rej && o.phone ? (isBlocked(o.phone) ? '<span class="pill s3">Number blocked</span>' : blockButton(o.phone, o.name, false)) : '') +
       (next && !rej ? '<button type="button" class="btn-fill" data-action="advance" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '" data-n="' + next[1] + '"' + (staffBusy ? ' disabled' : '') + '>' + next[0] + '</button>' : '') +
+      (st === 2 && !rej ? collectBlock(o) : '') +
       '</div></li>';
+  }
+  function needCode(o) { return !isOwner && o.type === 'pickup' && !!o.pcode; }
+  function collectBlock(o) {
+    var dis = staffBusy ? ' disabled' : '';
+    if (collectOpen !== o.id) return '<button type="button" class="btn-fill" data-action="collectopen" data-id="' + esc(o.id) + '"' + dis + '>Collect and take payment</button>';
+    return '<div class="collectbox" role="group" aria-label="Collect payment">' +
+      (needCode(o) ? '<label class="fl" for="col-code">Customer pickup code (3 digits)</label><input id="col-code" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="___">' : '') +
+      (collectErr[o.id] ? '<p class="err" role="alert">' + esc(collectErr[o.id]) + '</p>' : '') +
+      '<p class="fine">How did the customer pay ' + fmt(o.total) + '?</p><div class="t-btns">' +
+      '<button type="button" class="btn-fill" data-action="collectpay" data-pm="cash" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + dis + '>Cash</button>' +
+      '<button type="button" class="btn-fill" data-action="collectpay" data-pm="upi" data-uid="' + esc(o.uid) + '" data-id="' + esc(o.id) + '"' + dis + '>UPI</button>' +
+      '<button type="button" class="btn-line" data-action="collectback">Back</button></div></div>';
   }
   function bookingCard(b) {
     var st = staffBookState(b);
@@ -3933,7 +4168,7 @@ window.FIREBASE_CONFIG = {
     return '<li class="ticket' + (st === 'pending' ? ' new' : '') + '">' +
       '<div class="t-head"><span class="t-token">' + b.party + (b.party === 1 ? ' guest' : ' guests') + '</span>' + pill + '</div>' +
       '<p class="t-meta"><strong>' + esc(dateLabel(b.date)) + ', ' + esc(t12(b.time)) + '</strong></p>' +
-      '<p class="t-meta">' + esc(b.name) + (b.phone ? ' · ' + esc(showPhone(b.phone)) : '') + '</p>' +
+      '<p class="t-meta">' + esc(b.name) + (b.phone ? ' · ' + esc(isOwner ? showPhone(b.phone) : maskPhone(b.phone)) : '') + '</p>' +
       (b.note ? '<p class="t-note">Note: ' + esc(b.note) + '</p>' : '') +
       '<div class="t-btns">' +
       (st !== 'confirmed' ? '<button type="button" class="btn-fill" data-action="reply" data-n="confirmed" data-uid="' + esc(b.uid) + '" data-id="' + esc(b.id) + '"' + dis + '>Confirm</button>' : '') +
@@ -3953,7 +4188,8 @@ window.FIREBASE_CONFIG = {
     if (!force && ae && el.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) { staffDirty = true; return; }
     staffDirty = false;
     captureMenuDraft();
-    if (!isOwner && ['customers', 'offers', 'menu', 'reports', 'settings'].indexOf(staffTab) >= 0) staffTab = 'orders';
+    if (!isOwner && ['orders', 'kitchen', 'bookings', 'tables', 'soldout', 'mytips'].indexOf(staffTab) < 0) staffTab = 'orders';
+    if (isOwner && ['soldout', 'mytips'].indexOf(staffTab) >= 0) staffTab = 'orders';
     el.classList.toggle('kbig', staffTab === 'kitchen' && kitchenBig);
     var orders = staffData.orders.slice(), books = staffData.bookings.slice();
     var active = orders.filter(function (o) { return staffStage(o) < 3; });
@@ -3963,7 +4199,7 @@ window.FIREBASE_CONFIG = {
     function tab(t, label) { return '<button type="button" class="chip" data-action="stab" data-t="' + t + '" aria-pressed="' + (staffTab === t) + '">' + label + '</button>'; }
     var h = callsBar() + '<div class="stabs">' + tab('orders', 'Orders (' + active.length + ')') + tab('kitchen', 'Kitchen') + tab('bookings', 'Bookings (' + pending.length + ')') +
       (isOwner ? tab('customers', 'Customers' + (dueN ? ' (' + dueN + ' to remind)' : '')) + tab('offers', 'Offers') : '') + tab('tables', 'Tables') +
-      (isOwner ? tab('menu', 'Menu') + tab('reports', 'Reports') : '') + tab('qr', 'QR code') + (isOwner ? tab('settings', 'Settings') : '') + '</div>';
+      (isOwner ? tab('menu', 'Menu') + tab('reports', 'Reports') + tab('team', 'Team') + tab('tips', 'Tips') + tab('audit', 'Audit') + tab('qr', 'QR code') + tab('settings', 'Settings') : tab('soldout', 'Sold out') + tab('mytips', 'My tips')) + '</div>';
     var ready = staffLoaded.orders && staffLoaded.bookings && staffLoaded.status && staffLoaded.customers;
     if (staffNote) h += '<p class="snote" role="status">' + esc(staffNote) + '</p>';
     if (staffErr) h += '<p class="snote" role="status">Something went wrong talking to the store (' + esc(staffErr) + '). Check your connection and try again.</p>';
@@ -3971,16 +4207,22 @@ window.FIREBASE_CONFIG = {
     if (staffTab === 'settings') { el.innerHTML = h + settingsTab() + blockedPanel(); return; }
     if (staffTab === 'menu') { el.innerHTML = h + menuTab(); return; }
     if (staffTab === 'tables') { el.innerHTML = h + tablesTab(); return; }
+    if (staffTab === 'team') { el.innerHTML = h + teamTab(); return; }
+    if (staffTab === 'audit') { el.innerHTML = h + auditTab(); return; }
+    if (staffTab === 'soldout') { el.innerHTML = h + soldTab(); return; }
     if (!ready && !staffErr) {
       h += '<p class="snote" role="status">' + (staffSlow ? 'Cannot reach live data yet. It will appear as soon as the connection is back.' : 'Connecting to live data...') + '</p>';
       el.innerHTML = h;
       return;
     }
+    if (staffTab === 'mytips') { el.innerHTML = h + myTipsTab(); return; }
+    if (staffTab === 'tips') { el.innerHTML = h + tipsOwnerTab(); return; }
     if (staffTab === 'orders') {
+      h += staffPausePanel();
       if (isPaused()) h += '<p class="snote" role="status"><b>Online orders are paused' + (pauseWhy() ? ': ' + esc(pauseWhy()) : '') + '.</b> Open them again in Settings.</p>';
       var t0 = new Date().setHours(0, 0, 0, 0), td = orders.filter(function (o) { return o.placedAt >= t0; }), tdOk = td.filter(function (o) { return staffStage(o) < 4; }), tdPaid = td.filter(function (o) { return staffStage(o) === 3; });
       h += '<div class="sumstrip" aria-label="Today"><div><b>' + tdOk.length + '</b><span>Orders today</span></div><div><b>' + fmt(tdPaid.reduce(function (a, o) { return a + (+o.total || 0); }, 0)) + '</b><span>Collected</span></div><div><b>' + (td.length - tdOk.length) + '</b><span>Rejected</span></div></div>';
-      h += '<button type="button" class="dlcard" data-action="dlorders"><span class="dl-ic" aria-hidden="true"></span><span class="dl-t"><strong>Download all orders</strong><small>Excel / Google Sheets</small></span><span class="dl-go" aria-hidden="true"></span></button>' +
+      if (isOwner) h += '<button type="button" class="dlcard" data-action="dlorders"><span class="dl-ic" aria-hidden="true"></span><span class="dl-t"><strong>Download all orders</strong><small>Excel / Google Sheets</small></span><span class="dl-go" aria-hidden="true"></span></button>' +
         '<div class="sfilter"><button type="button" class="chip" data-action="sfilter" data-t="active" aria-pressed="' + (ordersFilter === 'active') + '">Active (' + active.length + ')</button>' +
         '<button type="button" class="chip" data-action="sfilter" data-t="done" aria-pressed="' + (ordersFilter === 'done') + '">Completed (' + done.length + ')</button></div>';
       var list = ordersFilter === 'active'
@@ -4082,10 +4324,22 @@ window.FIREBASE_CONFIG = {
         } else if (u && !u.isAnonymous && Date.now() - (+sessGet('cc-staff-act') || Date.now()) > lockMs()) {
           lockNow();
         } else if (u && !u.isAnonymous) {
-          uid = u.uid; isStaff = true; touchAct();
+          uid = u.uid; touchAct();
           staffEmail = String(u.email || '').toLowerCase(); isOwner = OWNERS.indexOf(staffEmail) >= 0;
-          if (!started) { started = true; watchStatus(); }
-          openStaff();
+          var goIn = function () { isStaff = true; if (!started) { started = true; watchStatus(); } openStaff(); };
+          var deny = function (m) { isStaff = false; gateMsg = m; sessSet('cc-staff-ok', null); staffAuth = 'locked'; gateRender(); auth.signOut().then(function () {}, function () {}); };
+          if (ROLE === 'owner' && !isOwner) { deny('This page is only for the owner. Staff, please use the staff page.'); }
+          else if (ROLE === 'staff' && isOwner) { deny('Owner login is on the owner page.'); }
+          else if (isOwner) { goIn(); }
+          else {
+            isStaff = false; staffAuth = 'checking'; gateRender();
+            db.doc('staffs/' + staffEmail).get().then(function (sn) {
+              var d = sn.exists ? (sn.data() || {}) : null;
+              if (!d || d.active === false) { deny('Your staff access is off. Ask the owner.'); return; }
+              staffMe = { name: d.name || staffEmail.split('@')[0], email: staffEmail, phone: d.phone || '' };
+              kname = staffMe.name; goIn();
+            }, function () { deny('Your staff access is off, or the connection failed. Ask the owner.'); });
+          }
         } else {
           isStaff = false; staffAuth = 'locked';
           gateRender();
